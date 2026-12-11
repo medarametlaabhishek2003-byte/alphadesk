@@ -22,7 +22,12 @@ export async function POST(request: NextRequest) {
     const [{ data: tradeRow, error: tradeError }, { data: configRow, error: configError }] =
       await Promise.all([
         supabase.from("paper_trades").select("*").eq("id", tradeId).maybeSingle(),
-        supabase.from("bot_config").select("*").limit(1).maybeSingle(),
+        supabase
+          .from("bot_config")
+          .select("*")
+          .order("id", { ascending: true })
+          .limit(1)
+          .maybeSingle(),
       ]);
 
     if (tradeError) {
@@ -55,11 +60,24 @@ export async function POST(request: NextRequest) {
     const exitPrice = round2(quote.currentPrice);
     const qty = Number(trade.qty);
     const entryPrice = Number(trade.entry_price);
-    const fee = Number(config.simulated_fee_per_trade);
+    const rawFeeRate = Number(trade.fee_rate ?? 0.0006);
+    const feeRate =
+      Number.isFinite(rawFeeRate) && rawFeeRate > 0 ? rawFeeRate : 0.0006;
 
-    const pnl = round2((exitPrice - entryPrice) * qty - fee);
+    const entryValue = entryPrice * qty;
+    const rawExitValue = exitPrice * qty;
+    const entryFee = round2(Math.max(7.5, entryValue * (feeRate / 2)));
+    const exitFee = round2(Math.max(7.5, rawExitValue * (feeRate / 2)));
+    const totalFee = round2(entryFee + exitFee);
+
+    const isShort = trade.side === "SHORT" || trade.side === "SELL";
+    const grossPnl = isShort
+      ? entryValue - rawExitValue
+      : rawExitValue - entryValue;
+    const pnl = round2(grossPnl - totalFee);
+    const exitValue = isShort ? 2 * entryValue - rawExitValue : rawExitValue;
     const updatedCash = round2(
-      Number(config.available_cash) + exitPrice * qty - fee
+      Number(config.available_cash) + exitValue - exitFee
     );
 
     const updatedReason = trade.signal_reason
@@ -120,7 +138,10 @@ export async function POST(request: NextRequest) {
     if (existingSnap) {
       await supabase
         .from("equity_snapshots")
-        .update({ total_equity: totalEquity })
+        .update({
+          total_equity: totalEquity,
+          daily_pnl: round2(totalEquity - Number(config.initial_capital)),
+        })
         .eq("id", existingSnap.id);
     } else {
       await supabase.from("equity_snapshots").insert({

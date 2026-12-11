@@ -9,6 +9,12 @@ export interface BotConfig {
   updated_at: string;
 }
 
+export type StrategyType =
+  | "MOMENTUM"
+  | "PAIRS_ZSCORE"
+  | "MOC_DRIFT"
+  | "SHORT_BREAKDOWN";
+
 export interface PaperTrade {
   id: string;
   symbol: string;
@@ -21,6 +27,10 @@ export interface PaperTrade {
   status: string;
   pnl: number;
   signal_reason: string | null;
+  strategy?: StrategyType | string | null;
+  fee_rate?: number | null;
+  pair_symbol?: string | null;
+  entry_zscore?: number | null;
   opened_at: string;
   closed_at: string | null;
 }

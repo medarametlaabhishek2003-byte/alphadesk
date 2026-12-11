@@ -28,6 +28,35 @@ function formatDateTime(iso: string | null | undefined): string {
   }).format(date);
 }
 
+function StrategyBadge({ strategy }: { strategy?: string | null }) {
+  if (strategy === "PAIRS_ZSCORE") {
+    return (
+      <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-violet-300">
+        PAIRS Z
+      </span>
+    );
+  }
+  if (strategy === "MOC_DRIFT") {
+    return (
+      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-amber-300">
+        3:12 MOC
+      </span>
+    );
+  }
+  if (strategy === "SHORT_BREAKDOWN") {
+    return (
+      <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-rose-300">
+        SHORT
+      </span>
+    );
+  }
+  return (
+    <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-sky-300">
+      MOMENTUM
+    </span>
+  );
+}
+
 async function fetchDashboardSnapshot(): Promise<{
   config: BotConfig | null;
   trades: PaperTrade[];
@@ -37,7 +66,12 @@ async function fetchDashboardSnapshot(): Promise<{
   const supabase = getSupabaseBrowserClient();
 
   const [configRes, tradesRes, snapshotsRes] = await Promise.all([
-    supabase.from("bot_config").select("*").limit(1).maybeSingle(),
+    supabase
+      .from("bot_config")
+      .select("*")
+      .order("id", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
     supabase
       .from("paper_trades")
       .select("*")
@@ -171,7 +205,11 @@ export default function DashboardPage() {
     const unrealizedPnl = openTrades.reduce((sum, t) => {
       const live = livePrices[t.symbol];
       if (typeof live !== "number") return sum;
-      return sum + (live - Number(t.entry_price)) * Number(t.qty);
+      const isShort = t.side === "SHORT" || t.side === "SELL";
+      const diff = isShort
+        ? Number(t.entry_price) - live
+        : live - Number(t.entry_price);
+      return sum + diff * Number(t.qty);
     }, 0);
     const wins = closedTrades.filter((t) => Number(t.pnl ?? 0) > 0).length;
     const losses = closedTrades.length - wins;
@@ -484,7 +522,7 @@ export default function DashboardPage() {
                   </span>
                 </p>
                 <p className="text-xs text-slate-400">
-                  Entry window 09:30–14:45 IST · EOD exit after 15:15 IST
+                  Entry window 09:30–14:45 IST · EOD exit after 15:10 IST
                 </p>
               </div>
             </div>
@@ -641,10 +679,14 @@ export default function DashboardPage() {
                   <tbody className="divide-y divide-slate-800/70">
                     {openTrades.map((trade) => {
                       const livePrice = livePrices[trade.symbol];
+                      const isShort =
+                        trade.side === "SHORT" || trade.side === "SELL";
                       const unrealizedPnl =
                         typeof livePrice === "number"
-                          ? (livePrice - Number(trade.entry_price)) *
-                          Number(trade.qty)
+                          ? (isShort
+                              ? Number(trade.entry_price) - livePrice
+                              : livePrice - Number(trade.entry_price)) *
+                            Number(trade.qty)
                           : null;
 
                       return (
@@ -653,10 +695,19 @@ export default function DashboardPage() {
                           className="transition hover:bg-slate-800/30"
                         >
                           <td className="px-4 py-3 font-mono font-semibold text-white">
-                            {trade.symbol}
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              <span>{trade.symbol}</span>
+                              <StrategyBadge strategy={trade.strategy} />
+                            </div>
                           </td>
                           <td className="px-4 py-3">
-                            <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-medium text-emerald-400">
+                            <span
+                              className={`rounded px-2 py-0.5 font-mono text-xs font-medium ${
+                                isShort
+                                  ? "bg-rose-500/15 text-rose-400"
+                                  : "bg-emerald-500/15 text-emerald-400"
+                              }`}
+                            >
                               {trade.side}
                             </span>
                           </td>
@@ -736,13 +787,27 @@ export default function DashboardPage() {
                 <tbody className="divide-y divide-slate-800/70">
                   {closedTrades.map((trade) => {
                     const netPnl = Number(trade.pnl ?? 0);
+                    const tradeFee =
+                      trade.fee_rate != null
+                        ? Math.max(
+                            15,
+                            Math.round(
+                              Number(trade.entry_price) *
+                                Number(trade.qty) *
+                                Number(trade.fee_rate)
+                            )
+                          )
+                        : feePerTrade;
                     return (
                       <tr
                         key={trade.id}
                         className="transition hover:bg-slate-800/30"
                       >
                         <td className="px-4 py-3 font-mono font-semibold text-white">
-                          {trade.symbol}
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <span>{trade.symbol}</span>
+                            <StrategyBadge strategy={trade.strategy} />
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-slate-200">
                           {trade.qty}
@@ -754,7 +819,7 @@ export default function DashboardPage() {
                           {formatINR(trade.exit_price)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-amber-300/90">
-                          {formatINR(feePerTrade)}
+                          {formatINR(tradeFee)}
                         </td>
                         <td
                           className={`px-4 py-3 text-right font-mono font-semibold ${netPnl >= 0 ? "text-emerald-400" : "text-rose-400"
